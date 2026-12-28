@@ -13,29 +13,93 @@ const orderService = require('../services/orderService');
 const tg = require('./api');
 const { newOrderMessage, customerMessage, money } = require('./messages');
 
-const pendingEmail = new Map();
+/* الربط على خطوتين: إيميل، وبعده باسوورد. الباسوورد بتتمسح من الشات فورًا
+   ومبتتسجلش في أي مكان — اللي بيتحفظ هو chatId بس. */
+const pending = new Map(); // chatId -> { step: 'email' | 'password', email }
+const attempts = new Map(); // chatId -> { count, firstAt, blockedUntil }
+const MAX_TRIES = 5;
+const TRY_WINDOW = 15 * 60 * 1000;
+const BLOCK_FOR = 15 * 60 * 1000;
 let running = false;
 
-async function linkAgent(chatId, email) {
-  const agent = await Agent.findOne({ email: String(email).trim().toLowerCase(), role: 'agent', active: true });
-  if (!agent) {
-    await tg.sendMessage(chatId, 'مفيش مندوب بالإيميل ده.');
-    return false;
+function blockedFor(chatId) {
+  const a = attempts.get(String(chatId));
+  if (!a) return 0;
+  if (a.blockedUntil && a.blockedUntil > Date.now()) return a.blockedUntil - Date.now();
+  if (a.blockedUntil && a.blockedUntil <= Date.now()) attempts.delete(String(chatId));
+  return 0;
+}
+
+function noteWrong(chatId) {
+  const key = String(chatId);
+  const now = Date.now();
+  const a = attempts.get(key);
+  if (!a || now - a.firstAt > TRY_WINDOW) {
+    attempts.set(key, { count: 1, firstAt: now, blockedUntil: 0 });
+    return MAX_TRIES - 1;
   }
-  /* الأمان: الحساب مربوط بشات واحد بس — حد تاني يعرف الإيميل ميقدرش ياخد شات المندوب */
+  a.count += 1;
+  if (a.count >= MAX_TRIES) a.blockedUntil = now + BLOCK_FOR;
+  return Math.max(0, MAX_TRIES - a.count);
+}
+
+async function askEmail(chatId) {
+  pending.set(String(chatId), { step: 'email', email: '' });
+  await tg.sendMessage(chatId, 'اكتب إيميلك اللي الأدمن عملك بيه الحساب.');
+}
+
+async function takeEmail(chatId, text) {
+  const email = String(text || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return tg.sendMessage(chatId, 'الإيميل مش صح. اكتبه تاني.');
+  }
+  pending.set(String(chatId), { step: 'password', email });
+  return tg.sendMessage(chatId, 'ابعت باسوورد حسابك. همسح الرسالة على طول.');
+}
+
+async function takePassword(chatId, messageId, password) {
+  /* ١) امسح رسالة الباسوورد قبل أي حاجة تانية */
+  if (messageId) {
+    try { await tg.deleteMessage(chatId, messageId); } catch (e) { /* تليجرام ممكن يرفض لو الرسالة قديمة */ }
+  }
+  const st = pending.get(String(chatId));
+  if (!st || st.step !== 'password') return null;
+
+  const left = blockedFor(chatId);
+  if (left) return tg.sendMessage(chatId, 'محاولات كتير. جرّب بعد ' + Math.ceil(left / 60000) + ' دقيقة.');
+
+  const agent = await Agent.findOne({ email: st.email, role: 'agent', active: true });
+  const ok = agent && password && (await agent.checkPassword(password));
+  if (!ok) {
+    const remaining = noteWrong(chatId);
+    if (remaining <= 0) return tg.sendMessage(chatId, 'محاولات كتير. جرّب بعد ١٥ دقيقة.');
+    return tg.sendMessage(chatId, 'الإيميل أو الباسوورد غلط. ابعت الباسوورد تاني.');
+  }
+
+  attempts.delete(String(chatId));
+  pending.delete(String(chatId));
+
   if (agent.telegramChatId && String(agent.telegramChatId) !== String(chatId)) {
-    await tg.sendMessage(chatId, 'الإيميل ده مربوط بشات تاني. كلّم الأدمن.');
-    return false;
+    return tg.sendMessage(chatId, 'الإيميل ده مربوط بشات تاني. كلّم الأدمن.');
   }
   agent.telegramChatId = String(chatId);
   await agent.save();
-  pendingEmail.delete(String(chatId));
-  await tg.sendMessage(
+  return tg.sendMessage(
     chatId,
     'تم الربط: ' + agent.name + (agent.city ? ' — ' + agent.city : '') +
       (agent.city ? '' : '\n⚠️ مفيش مدينة على حسابك، كلّم الأدمن.') +
       '\n\n/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا'
   );
+}
+
+/** توافق قديم: ربط مباشر بالإيميل من غير باسوورد (مستخدمش في البوت). */
+async function linkAgent(chatId, email) {
+  const st = { email: String(email || '').trim().toLowerCase() };
+  const agent = await Agent.findOne({ email: st.email, role: 'agent', active: true });
+  if (!agent) return false;
+  if (agent.telegramChatId && String(agent.telegramChatId) !== String(chatId)) return false;
+  agent.telegramChatId = String(chatId);
+  await agent.save();
   return true;
 }
 
@@ -78,6 +142,37 @@ async function findAgentOrder(agent, orderNumber) {
   });
 }
 
+/** /done و /fail: بالرقم لو اتبعت، أو على الأوردر الوحيد المفتوح لو معاه واحد بس. */
+async function handleClose(chatId, agent, cmd, rest) {
+  const isDone = cmd === '/done';
+  const numbers = rest.filter((p) => /^D5-\d+$/i.test(p));
+  const reason = rest.filter((p) => !/^D5-\d+$/i.test(p)).join(' ');
+
+  if (!numbers.length) {
+    const open = await Order.find({ agentId: agent._id, status: { $in: ['assigned', 'out_for_delivery'] } }).sort({ assignedAt: 1 });
+    if (!open.length) return tg.sendMessage(chatId, 'مفيش أوردر مفتوح معاك.');
+    if (open.length > 1) {
+      const lines = open.map((o) => o.orderNumber + ' — ' + o.customer.city + ' — ' + money(o.total)).join('\n');
+      return tg.sendMessage(chatId, 'معاك ' + open.length + ' أوردر. ابعت رقم الأوردر:\n' + lines);
+    }
+    return closeOrder(chatId, agent, open[0], isDone, reason);
+  }
+
+  const order = await findAgentOrder(agent, numbers[0]);
+  if (!order) return tg.sendMessage(chatId, 'مفيش أوردر بالرقم ده معاك.');
+  return closeOrder(chatId, agent, order, isDone, reason);
+}
+
+async function closeOrder(chatId, agent, order, isDone, reason) {
+  if (isDone) {
+    await orderService.changeStatus(order._id, 'delivered', { by: 'telegram:' + agent.email, note: 'تم التسليم من المندوب' });
+    return tg.sendMessage(chatId, 'تم التسليم: ' + order.orderNumber);
+  }
+  const why = String(reason || '').trim() || 'مرتجع';
+  await orderService.changeStatus(order._id, 'returned', { by: 'telegram:' + agent.email, reason: why });
+  return tg.sendMessage(chatId, 'مرتجع: ' + order.orderNumber);
+}
+
 async function handleCommand(msg) {
   const chatId = msg.chat.id;
   const text = (msg.text || '').trim();
@@ -90,27 +185,15 @@ async function handleCommand(msg) {
 
   if (cmd === '/start') {
     if (agent) return tg.sendMessage(chatId, 'أهلاً ' + agent.name + '\n/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا');
-    pendingEmail.set(String(chatId), true);
-    return tg.sendMessage(chatId, 'اكتب إيميلك اللي الأدمن عملك بيه الحساب.');
+    return askEmail(chatId);
   }
   if (cmd === '/id') return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>');
 
   if (cmd === '/orders') return sendAvailable(chatId, agent);
   if (cmd === '/mine') return sendMine(chatId, agent);
 
-  if (cmd === '/done') {
-    const order = await findAgentOrder(agent, rest[0]);
-    if (!order) return tg.sendMessage(chatId, 'مفيش أوردر بالرقم ده معاك.');
-    await orderService.changeStatus(order._id, 'delivered', { by: 'telegram:' + agent.email, note: 'تم التسليم من المندوب' });
-    return tg.sendMessage(chatId, 'تم التسليم: ' + order.orderNumber);
-  }
-
-  if (cmd === '/fail') {
-    const order = await findAgentOrder(agent, rest[0]);
-    if (!order) return tg.sendMessage(chatId, 'مفيش أوردر بالرقم ده معاك.');
-    const reason = rest.slice(1).join(' ') || 'رفض العميل';
-    await orderService.changeStatus(order._id, 'returned', { by: 'telegram:' + agent.email, reason });
-    return tg.sendMessage(chatId, 'مرتجع: ' + order.orderNumber + (reason ? ' — ' + reason : ''));
+  if (cmd === '/done' || cmd === '/fail') {
+    return handleClose(chatId, agent, cmd, rest);
   }
 
   return tg.sendMessage(chatId, '/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا\n/done رقم — تم التسليم\n/fail رقم — مرتجع');
@@ -138,8 +221,10 @@ async function handleUpdate(update) {
   if (update && update.message) {
     const chatId = update.message.chat.id;
     const text = (update.message.text || '').trim();
-    if (pendingEmail.has(String(chatId)) && text && !text.startsWith('/')) {
-      return linkAgent(chatId, text);
+    const st = pending.get(String(chatId));
+    if (st && text && !text.startsWith('/')) {
+      if (st.step === 'email') return takeEmail(chatId, text);
+      if (st.step === 'password') return takePassword(chatId, update.message.message_id, text);
     }
     return handleCommand(update.message);
   }
@@ -231,4 +316,4 @@ function startBot() {
   return true;
 }
 
-module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, linkAgent, handleCommand, handleUpdate };
+module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, linkAgent, handleCommand, handleUpdate, takePassword, takeEmail };

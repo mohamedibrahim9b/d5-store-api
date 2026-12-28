@@ -24,6 +24,8 @@ const answerCallback = (id, text) => call('answerCallbackQuery', { callback_quer
 const editMessage = (chatId, messageId, text, extra = {}) =>
   call('editMessageText', { chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML', ...extra });
 
+const deleteMessage = (chatId, messageId) => call('deleteMessage', { chat_id: chatId, message_id: messageId });
+
 const getUpdates = (offset, timeout = 25) => call('getUpdates', { offset, timeout, allowed_updates: ['message', 'callback_query'] });
 
 const setMyCommands = () =>
@@ -39,6 +41,7 @@ const setMyCommands = () =>
 module.exports = {
   call,
   sendMessage,
+  deleteMessage,
   answerCallback,
   editMessage,
   getUpdates,

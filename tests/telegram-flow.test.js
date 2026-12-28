@@ -8,6 +8,7 @@ process.env.JWT_SECRET = 'test-secret';
 process.env.TELEGRAM_BOT_TOKEN = 'test-token';
 
 const sent = [];
+const deleted = [];
 const tgPath = require.resolve('../src/telegram/api');
 require.cache[tgPath] = {
   id: tgPath,
@@ -17,6 +18,7 @@ require.cache[tgPath] = {
     call: async () => ({}),
     sendMessage: async (chatId, text) => { sent.push({ chatId: String(chatId), text }); },
     answerCallback: async () => {},
+    deleteMessage: async (chatId, messageId) => { deleted.push({ chatId: String(chatId), messageId }); },
     editMessage: async () => {},
     getUpdates: async () => [],
     setMyCommands: async () => {},
@@ -34,7 +36,7 @@ let Product;
 let Setting;
 
 const last = () => sent[sent.length - 1].text;
-const clear = () => { sent.length = 0; };
+const clear = () => { sent.length = 0; deleted.length = 0; };
 
 async function makeOrder({ number, city, status = 'confirmed', agentId = null }) {
   return Order.create({
@@ -79,12 +81,16 @@ async function makeAgent({ email, city, name = 'مندوب', chatId = null }) {
   return a;
 }
 
-test('/start then email links the chat and saves telegramChatId', async () => {
+test('/start asks for the email, then the password, then links and saves telegramChatId', async () => {
   await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض' });
   await bot.handleUpdate({ message: { chat: { id: 111 }, text: '/start' } });
   assert.match(last(), /اكتب إيميلك/);
 
   await bot.handleUpdate({ message: { chat: { id: 111 }, text: 'agent1@d5store.sa' } });
+  assert.match(last(), /ابعت باسوورد حسابك/);
+  assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, undefined);
+
+  await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9001, text: '123456agentN' } });
   assert.match(last(), /تم الربط: مندوب — الرياض/);
   assert.match(last(), /\/orders أوردرات مدينتي/);
 
@@ -92,16 +98,56 @@ test('/start then email links the chat and saves telegramChatId', async () => {
   assert.equal(agent.telegramChatId, '111');
 });
 
-test('unknown email is refused with the short line', async () => {
-  await bot.handleUpdate({ message: { chat: { id: 222 }, text: '/start' } });
-  await bot.handleUpdate({ message: { chat: { id: 222 }, text: 'nobody@d5store.sa' } });
-  assert.equal(last(), 'مفيش مندوب بالإيميل ده.');
+test('the password message is deleted before anything else and never echoed', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض' });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, text: '/start' } });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, text: 'agent1@d5store.sa' } });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9002, text: '123456agentN' } });
+  assert.equal(deleted.length, 1);
+  assert.equal(deleted[0].messageId, 9002);
+  assert.equal(deleted[0].chatId, '111');
+  assert.doesNotMatch(sent.map((m) => m.text).join('\n'), /123456agent1/);
 });
 
-test('an email already linked to another chat cannot be taken over', async () => {
+test('a wrong password is refused, the message is still deleted, and the link stays pending', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض' });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, text: '/start' } });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, text: 'agent1@d5store.sa' } });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9003, text: 'wrong-pass' } });
+  assert.equal(last(), 'الإيميل أو الباسوورد غلط. ابعت الباسوورد تاني.');
+  assert.equal(deleted.length, 1);
+  assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, undefined);
+
+  await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9004, text: '123456agentN' } });
+  assert.match(last(), /تم الربط/);
+});
+
+test('five wrong passwords block linking for 15 minutes', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض' });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, text: '/start' } });
+  await bot.handleUpdate({ message: { chat: { id: 111 }, text: 'agent1@d5store.sa' } });
+  for (let i = 0; i < 5; i++) {
+    await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9100 + i, text: 'nope' + i } });
+  }
+  assert.match(last(), /محاولات كتير/);
+  await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9200, text: '123456agentN' } });
+  assert.match(last(), /محاولات كتير/);
+  assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, undefined);
+});
+
+test('an unknown email never links, whatever password is sent', async () => {
+  await bot.handleUpdate({ message: { chat: { id: 222 }, text: '/start' } });
+  await bot.handleUpdate({ message: { chat: { id: 222 }, text: 'nobody@d5store.sa' } });
+  assert.match(last(), /ابعت باسوورد حسابك/);
+  await bot.handleUpdate({ message: { chat: { id: 222 }, message_id: 9301, text: 'anything' } });
+  assert.equal(last(), 'الإيميل أو الباسوورد غلط. ابعت الباسوورد تاني.');
+});
+
+test('an email already linked to another chat cannot be taken over even with the right password', async () => {
   await makeAgent({ email: 'agent2@d5store.sa', city: 'الرياض', chatId: '333' });
   await bot.handleUpdate({ message: { chat: { id: 444 }, text: '/start' } });
   await bot.handleUpdate({ message: { chat: { id: 444 }, text: 'agent2@d5store.sa' } });
+  await bot.handleUpdate({ message: { chat: { id: 444 }, message_id: 9401, text: '123456agentN' } });
   assert.equal(last(), 'الإيميل ده مربوط بشات تاني. كلّم الأدمن.');
   const agent = await Agent.findOne({ email: 'agent2@d5store.sa' });
   assert.equal(agent.telegramChatId, '333');
@@ -183,4 +229,38 @@ test('an agent cannot claim an order from another city', async () => {
     (err) => err.code === 'OTHER_CITY'
   );
   assert.equal((await Order.findById(jeddah._id)).agentId, null);
+});
+
+test('/done alone closes the single open order', async () => {
+  const riyadh = await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  await makeOrder({ number: 'D5-300001', city: 'الرياض', status: 'assigned', agentId: riyadh._id });
+  await bot.handleCommand({ chat: { id: 111 }, text: '/done' });
+  assert.equal(last(), 'تم التسليم: D5-300001');
+  assert.equal((await Order.findOne({ orderNumber: 'D5-300001' })).status, 'delivered');
+});
+
+test('/done alone with several open orders lists them and changes nothing', async () => {
+  const riyadh = await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  await makeOrder({ number: 'D5-300010', city: 'الرياض', status: 'assigned', agentId: riyadh._id });
+  await makeOrder({ number: 'D5-300011', city: 'الرياض', status: 'assigned', agentId: riyadh._id });
+  await bot.handleCommand({ chat: { id: 111 }, text: '/done' });
+  assert.match(last(), /معاك 2 أوردر/);
+  assert.match(last(), /D5-300010/);
+  assert.match(last(), /D5-300011/);
+  assert.equal((await Order.findOne({ orderNumber: 'D5-300010' })).status, 'assigned');
+  assert.equal((await Order.findOne({ orderNumber: 'D5-300011' })).status, 'assigned');
+});
+
+test('/done alone with no open order says so', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  await bot.handleCommand({ chat: { id: 111 }, text: '/done' });
+  assert.equal(last(), 'مفيش أوردر مفتوح معاك.');
+});
+
+test('/fail alone returns the single open order', async () => {
+  const riyadh = await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  await makeOrder({ number: 'D5-300020', city: 'الرياض', status: 'assigned', agentId: riyadh._id });
+  await bot.handleCommand({ chat: { id: 111 }, text: '/fail' });
+  assert.equal(last(), 'مرتجع: D5-300020');
+  assert.equal((await Order.findOne({ orderNumber: 'D5-300020' })).status, 'returned');
 });
