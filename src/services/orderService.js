@@ -242,8 +242,15 @@ async function assignAgent(orderId, agentId, opts = {}) {
 async function claimOrder(orderId, agent, opts = {}) {
   const by = opts.by || 'agent';
   const now = new Date();
+
+  /* المندوب بياخد أوردرات مدينته بس — ومندوب من غير مدينة مبياخدش حاجة */
+  const target = await Order.findById(orderId);
+  if (!target) throw ApiError.notFound('ORDER_NOT_FOUND', 'الطلب غير موجود');
+  if (!agent.city) throw ApiError.forbidden('NO_CITY', 'مفيش مدينة على حسابك، كلّم الأدمن');
+  if (target.customer.city !== agent.city) throw ApiError.forbidden('OTHER_CITY', 'الطلب في مدينة تانية');
+
   const updated = await Order.findOneAndUpdate(
-    { _id: orderId, status: 'confirmed', agentId: null },
+    { _id: orderId, status: 'confirmed', agentId: null, 'customer.city': agent.city },
     {
       $set: { agentId: agent._id, status: 'assigned', assignedAt: now },
       $push: {

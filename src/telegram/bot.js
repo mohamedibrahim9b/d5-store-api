@@ -22,6 +22,11 @@ async function linkAgent(chatId, email) {
     await tg.sendMessage(chatId, 'مفيش مندوب بالإيميل ده.');
     return false;
   }
+  /* الأمان: الحساب مربوط بشات واحد بس — حد تاني يعرف الإيميل ميقدرش ياخد شات المندوب */
+  if (agent.telegramChatId && String(agent.telegramChatId) !== String(chatId)) {
+    await tg.sendMessage(chatId, 'الإيميل ده مربوط بشات تاني. كلّم الأدمن.');
+    return false;
+  }
   agent.telegramChatId = String(chatId);
   await agent.save();
   pendingEmail.delete(String(chatId));
@@ -45,6 +50,8 @@ async function availableOrders(agent) {
 }
 
 async function sendAvailable(chatId, agent) {
+  /* مندوب من غير مدينة ميشوفش أوردرات مدن تانية */
+  if (!agent.city) return tg.sendMessage(chatId, 'مفيش مدينة على حسابك، كلّم الأدمن.');
   const orders = await availableOrders(agent);
   if (!orders.length) return tg.sendMessage(chatId, 'مفيش أوردرات في مدينتك دلوقتي.');
   for (const order of orders) {
@@ -126,6 +133,20 @@ async function handleCallback(query) {
   }
 }
 
+/** One Telegram update in: a message (command, or the email after /start) or a button press. */
+async function handleUpdate(update) {
+  if (update && update.message) {
+    const chatId = update.message.chat.id;
+    const text = (update.message.text || '').trim();
+    if (pendingEmail.has(String(chatId)) && text && !text.startsWith('/')) {
+      return linkAgent(chatId, text);
+    }
+    return handleCommand(update.message);
+  }
+  if (update && update.callback_query) return handleCallback(update.callback_query);
+  return null;
+}
+
 async function pollLoop() {
   let offset = 0;
   while (running) {
@@ -134,17 +155,7 @@ async function pollLoop() {
       for (const update of updates) {
         offset = update.update_id + 1;
         try {
-          if (update.message) {
-            const chatId = update.message.chat.id;
-            const text = (update.message.text || '').trim();
-            if (pendingEmail.has(String(chatId)) && text && !text.startsWith('/')) {
-              await linkAgent(chatId, text);
-            } else {
-              await handleCommand(update.message);
-            }
-          } else if (update.callback_query) {
-            await handleCallback(update.callback_query);
-          }
+          await handleUpdate(update);
         } catch (err) {
           console.error('[telegram] update failed', err.message);
         }
@@ -220,4 +231,4 @@ function startBot() {
   return true;
 }
 
-module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, linkAgent, handleCommand };
+module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, linkAgent, handleCommand, handleUpdate };
