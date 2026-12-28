@@ -65,6 +65,19 @@ async function seedAll({ log = console.log } = {}) {
     }
   }
 
+  // throwaway QA account, only when both env vars are set
+  const qaEmail = (process.env.QA_ADMIN_EMAIL || '').trim().toLowerCase();
+  const qaPassword = process.env.QA_ADMIN_PASSWORD || '';
+  if (qaEmail && qaPassword) {
+    const existingQa = await Agent.findOne({ email: qaEmail });
+    if (!existingQa) {
+      const qa = new Agent({ name: 'QA', email: qaEmail, role: 'admin', city: '' });
+      await qa.setPassword(qaPassword);
+      await qa.save();
+      log('[seed] QA admin created: ' + qaEmail);
+    }
+  }
+
   log('[seed] products created=' + created + ' updated=' + updated);
   log('[seed] settings ok (shipping=' + settings.shipping.length + ', cities=' + settings.cities.length + ')');
   log('[seed] ' + adminMsg);

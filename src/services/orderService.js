@@ -174,6 +174,16 @@ async function changeStatus(orderId, nextStatus, opts = {}) {
     }
   }
 
+  if (nextStatus === 'confirmed') {
+    // push the order to agents of that city on Telegram (no-op without a bot token)
+    try {
+      // eslint-disable-next-line global-require
+      require('../telegram/bot').notifyAgentsNewOrder(updated).catch(() => {});
+    } catch (e) {
+      /* bot is optional */
+    }
+  }
+
   const eventByStatus = {
     delivered: 'order_delivered',
     cancelled: 'order_cancelled',

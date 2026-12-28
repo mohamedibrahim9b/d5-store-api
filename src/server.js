@@ -15,6 +15,13 @@ async function main() {
   }
 
   app.listen(config.port, () => console.log('[api] listening on ' + config.port));
+
+  // agents' Telegram bot (needs TELEGRAM_BOT_TOKEN)
+  try {
+    require('./telegram/bot').startBot();
+  } catch (err) {
+    console.error('[telegram] failed to start', err.message);
+  }
 }
 
 main().catch((err) => {
