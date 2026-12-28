@@ -356,3 +356,25 @@ test('only truly empty required boxes are rejected', async () => {
   assert.ok(res.body.error.details.address);
   assert.equal(res.body.error.details.name, undefined);
 });
+
+test('a customer sees his own orders by phone and nothing else', async () => {
+  const mk = (phone, name) =>
+    request(app).post('/api/orders').send({ customer: { ...goodCustomer, phone, name }, items: [{ sku: 'SH-BH-BLK', qty: 1 }] });
+
+  await mk('0551234567', 'أ');
+  await mk('+966 55 123 4567', 'أ');
+  await mk('0559876543', 'ب');
+
+  const mine = await request(app).get('/api/orders/mine?phone=0551234567');
+  assert.equal(mine.status, 200);
+  assert.equal(mine.body.count, 2);
+  assert.equal(mine.body.orders[0].customer, undefined);
+  assert.ok(mine.body.orders[0].statusAr);
+
+  const other = await request(app).get('/api/orders/mine?phone=0559876543');
+  assert.equal(other.body.count, 1);
+  assert.notEqual(other.body.orders[0].orderNumber, mine.body.orders[0].orderNumber);
+
+  const bad = await request(app).get('/api/orders/mine?phone=123');
+  assert.equal(bad.status, 400);
+});

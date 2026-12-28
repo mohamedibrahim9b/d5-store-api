@@ -8,6 +8,8 @@ const config = require('../config');
 const { rateLimit } = require('../middleware/rateLimit');
 const orderService = require('../services/orderService');
 const { trackMany } = require('../services/eventService');
+const { normalizeSaudiPhone } = require('../utils/phone');
+const { ORDER_STATUS_AR } = require('../models/Order');
 const { EVENT_TYPES } = require('../models/Event');
 
 const router = express.Router();
@@ -56,6 +58,30 @@ router.get(
   asyncHandler(async (req, res) => {
     const order = await orderService.findOrderForTrack(req.query.orderNumber, req.query.phone);
     res.json({ order: order.publicView() });
+  })
+);
+
+/* a customer's own orders, looked up by his phone number only */
+router.get(
+  '/orders/mine',
+  rateLimit({ windowMs: 5 * 60 * 1000, max: 40, key: 'ip' }),
+  asyncHandler(async (req, res) => {
+    const phone = normalizeSaudiPhone(req.query.phone);
+    if (!phone) throw ApiError.badRequest('BAD_PHONE', 'رقم الجوال غير صحيح');
+    const orders = await Order.find({ 'customer.phone': phone }).sort({ createdAt: -1 }).limit(50);
+    res.json({
+      count: orders.length,
+      orders: orders.map((o) => ({
+        orderNumber: o.orderNumber,
+        status: o.status,
+        statusAr: ORDER_STATUS_AR[o.status] || o.status,
+        createdAt: o.createdAt,
+        total: o.total,
+        currency: o.currency,
+        itemsCount: o.items.reduce((sum, i) => sum + i.qty, 0),
+        city: o.customer.city,
+      })),
+    });
   })
 );
 
