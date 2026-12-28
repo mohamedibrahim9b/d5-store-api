@@ -16,7 +16,7 @@ test('new order message carries number, city, pieces and COD total', () => {
   const text = newOrderMessage(order);
   assert.match(text, /D5-100042/);
   assert.match(text, /الرياض/);
-  assert.match(text, /عدد القطع: 3/);
+  assert.match(text, /3 قطعة/);
   assert.match(text, /2,577\.35/);
 });
 

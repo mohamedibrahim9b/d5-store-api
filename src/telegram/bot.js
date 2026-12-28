@@ -19,7 +19,7 @@ let running = false;
 async function linkAgent(chatId, email) {
   const agent = await Agent.findOne({ email: String(email).trim().toLowerCase(), role: 'agent', active: true });
   if (!agent) {
-    await tg.sendMessage(chatId, 'مفيش مندوب بالإيميل ده. كلّم الأدمن يعملك حساب الأول.');
+    await tg.sendMessage(chatId, 'مفيش مندوب بالإيميل ده.');
     return false;
   }
   agent.telegramChatId = String(chatId);
@@ -27,8 +27,9 @@ async function linkAgent(chatId, email) {
   pendingEmail.delete(String(chatId));
   await tg.sendMessage(
     chatId,
-    'تم الربط يا ' + agent.name + '.' + (agent.city ? '\nمدينتك: ' + agent.city : '\n⚠️ مفيش مدينة متسجلة لحسابك، كلّم الأدمن.') +
-      '\n\n/orders الأوردرات المتاحة\n/mine الأوردرات اللي معاك'
+    'تم الربط: ' + agent.name + (agent.city ? ' — ' + agent.city : '') +
+      (agent.city ? '' : '\n⚠️ مفيش مدينة على حسابك، كلّم الأدمن.') +
+      '\n\n/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا'
   );
   return true;
 }
@@ -45,7 +46,7 @@ async function availableOrders(agent) {
 
 async function sendAvailable(chatId, agent) {
   const orders = await availableOrders(agent);
-  if (!orders.length) return tg.sendMessage(chatId, 'مفيش أوردرات متاحة دلوقتي في مدينتك.');
+  if (!orders.length) return tg.sendMessage(chatId, 'مفيش أوردرات في مدينتك دلوقتي.');
   for (const order of orders) {
     await tg.sendMessage(chatId, newOrderMessage(order), {
       reply_markup: { inline_keyboard: [[{ text: 'استلم الطلب', callback_data: 'claim:' + order._id }]] },
@@ -78,12 +79,12 @@ async function handleCommand(msg) {
   const rest = parts.slice(1);
 
   const agent = await agentByChat(chatId);
-  if (!agent && cmd !== '/start') return tg.sendMessage(chatId, 'ابعت /start الأول واربط حسابك.');
+  if (!agent && cmd !== '/start') return tg.sendMessage(chatId, 'ابعت /start الأول.');
 
   if (cmd === '/start') {
-    if (agent) return tg.sendMessage(chatId, 'أهلاً ' + agent.name + '. /orders أو /mine');
+    if (agent) return tg.sendMessage(chatId, 'أهلاً ' + agent.name + '\n/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا');
     pendingEmail.set(String(chatId), true);
-    return tg.sendMessage(chatId, 'أهلاً بيك. اكتب إيميلك (الإيميل اللي الأدمن عملك بيه الحساب).');
+    return tg.sendMessage(chatId, 'اكتب إيميلك اللي الأدمن عملك بيه الحساب.');
   }
   if (cmd === '/id') return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>');
 
@@ -94,7 +95,7 @@ async function handleCommand(msg) {
     const order = await findAgentOrder(agent, rest[0]);
     if (!order) return tg.sendMessage(chatId, 'مفيش أوردر بالرقم ده معاك.');
     await orderService.changeStatus(order._id, 'delivered', { by: 'telegram:' + agent.email, note: 'تم التسليم من المندوب' });
-    return tg.sendMessage(chatId, 'تم تسليم ' + order.orderNumber + '. شكراً!');
+    return tg.sendMessage(chatId, 'تم التسليم: ' + order.orderNumber);
   }
 
   if (cmd === '/fail') {
@@ -102,17 +103,17 @@ async function handleCommand(msg) {
     if (!order) return tg.sendMessage(chatId, 'مفيش أوردر بالرقم ده معاك.');
     const reason = rest.slice(1).join(' ') || 'رفض العميل';
     await orderService.changeStatus(order._id, 'returned', { by: 'telegram:' + agent.email, reason });
-    return tg.sendMessage(chatId, 'تم تسجيل ' + order.orderNumber + ' كمرتجع. السبب: ' + reason);
+    return tg.sendMessage(chatId, 'مرتجع: ' + order.orderNumber + (reason ? ' — ' + reason : ''));
   }
 
-  return tg.sendMessage(chatId, 'الأوامر: /orders /mine /done رقم /fail رقم السبب');
+  return tg.sendMessage(chatId, '/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا\n/done رقم — تم التسليم\n/fail رقم — مرتجع');
 }
 
 async function handleCallback(query) {
   const chatId = query.message.chat.id;
   const data = query.data || '';
   const agent = await agentByChat(chatId);
-  if (!agent) return tg.answerCallback(query.id, 'اربط حسابك بـ/start الأول');
+  if (!agent) return tg.answerCallback(query.id, 'ابعت /start الأول');
   if (data.startsWith('claim:')) {
     try {
       const order = await orderService.claimOrder(data.slice(6), agent, { by: 'telegram' });
