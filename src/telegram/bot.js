@@ -85,6 +85,8 @@ async function handleCommand(msg) {
     pendingEmail.set(String(chatId), true);
     return tg.sendMessage(chatId, 'أهلاً بيك. اكتب إيميلك (الإيميل اللي الأدمن عملك بيه الحساب).');
   }
+  if (cmd === '/id') return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>');
+
   if (cmd === '/orders') return sendAvailable(chatId, agent);
   if (cmd === '/mine') return sendMine(chatId, agent);
 
@@ -162,6 +164,7 @@ async function notifyAgentsNewOrder(order) {
       await tg.sendMessage(agent.telegramChatId, newOrderMessage(order), {
         reply_markup: { inline_keyboard: [[{ text: 'استلم الطلب', callback_data: 'claim:' + order._id }]] },
       });
+      console.log('[telegram] notified agent ' + agent.email + ' about ' + order.orderNumber);
     } catch (err) {
       console.error('[telegram] notify failed', err.message);
     }
