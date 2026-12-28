@@ -202,7 +202,7 @@ test('/id returns the chat id and unknown commands show the short list', async (
   await bot.handleCommand({ chat: { id: 111 }, text: '/id' });
   assert.match(last(), /111/);
   await bot.handleCommand({ chat: { id: 111 }, text: '/whatever' });
-  assert.equal(last(), '/orders — أوردرات مدينتي\n/mine — اللي معايا\n/done — تسليم\n/fail — مرتجع');
+  assert.equal(last(), '/orders — أوردرات مدينتي\n/mine — اللي معايا\n/done — تسليم\n/fail — مرتجع\n/login — دخول\n/logout — خروج');
 });
 
 test('an agent with no city sees no orders at all', async () => {
@@ -215,7 +215,7 @@ test('an agent with no city sees no orders at all', async () => {
 
 test('a chat that never linked is asked for /start', async () => {
   await bot.handleCommand({ chat: { id: 777 }, text: '/orders' });
-  assert.equal(last(), 'ابعت /start الأول.');
+  assert.equal(last(), 'ابعت /login الأول.');
 });
 
 test('an agent cannot claim an order from another city', async () => {
@@ -261,4 +261,38 @@ test('/fail alone returns the single open order', async () => {
   await bot.handleCommand({ chat: { id: 111 }, text: '/fail' });
   assert.equal(last(), 'مرتجع: D5-300020');
   assert.equal((await Order.findOne({ orderNumber: 'D5-300020' })).status, 'returned');
+});
+
+
+test('/login asks for the email and password like /start', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض' });
+  await bot.handleUpdate({ message: { chat: { id: 121 }, text: '/login' } });
+  assert.match(last(), /اكتب إيميلك/);
+  await bot.handleUpdate({ message: { chat: { id: 121 }, text: 'agent1@d5store.sa' } });
+  assert.match(last(), /ابعت باسوورد حسابك/);
+  await bot.handleUpdate({ message: { chat: { id: 121 }, message_id: 9501, text: '123456agentN' } });
+  assert.equal(last(), 'تم الربط: مندوب');
+  assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, '121');
+});
+
+test('/logout unlinks the chat and later commands ask for /login', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  await bot.handleCommand({ chat: { id: 111 }, text: '/logout' });
+  assert.equal(last(), 'تم الخروج');
+  assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, null);
+  await bot.handleCommand({ chat: { id: 111 }, text: '/orders' });
+  assert.equal(last(), 'ابعت /login الأول.');
+  await bot.handleCommand({ chat: { id: 111 }, text: '/login' });
+  assert.match(last(), /اكتب إيميلك/);
+});
+
+test('/login while already linked says so', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  await bot.handleCommand({ chat: { id: 111 }, text: '/login' });
+  assert.match(last(), /انت داخل بالفعل: مندوب/);
+});
+
+test('/logout when not linked says so', async () => {
+  await bot.handleCommand({ chat: { id: 131 }, text: '/logout' });
+  assert.equal(last(), 'ابعت /login الأول.');
 });

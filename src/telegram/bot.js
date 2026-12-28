@@ -17,7 +17,7 @@ const { newOrderMessage, customerMessage, money } = require('./messages');
    ومبتتسجلش في أي مكان — اللي بيتحفظ هو chatId بس. */
 const pending = new Map(); // chatId -> { step: 'email' | 'password', email }
 const attempts = new Map(); // chatId -> { count, firstAt, blockedUntil }
-const MENU = '/orders — أوردرات مدينتي\n/mine — اللي معايا\n/done — تسليم\n/fail — مرتجع';
+const MENU = '/orders — أوردرات مدينتي\n/mine — اللي معايا\n/done — تسليم\n/fail — مرتجع\n/login — دخول\n/logout — خروج';
 const MAX_TRIES = 5;
 const TRY_WINDOW = 15 * 60 * 1000;
 const BLOCK_FOR = 15 * 60 * 1000;
@@ -177,11 +177,20 @@ async function handleCommand(msg) {
   const rest = parts.slice(1);
 
   const agent = await agentByChat(chatId);
-  if (!agent && cmd !== '/start') return tg.sendMessage(chatId, 'ابعت /start الأول.');
+  if (!agent && cmd !== '/start' && cmd !== '/login') return tg.sendMessage(chatId, 'ابعت /login الأول.');
 
-  if (cmd === '/start') {
-    if (agent) return tg.sendMessage(chatId, 'أهلاً ' + agent.name);
+  if (cmd === '/start' || cmd === '/login') {
+    if (agent) return tg.sendMessage(chatId, 'انت داخل بالفعل: ' + agent.name + '\n/logout للخروج');
     return askEmail(chatId);
+  }
+
+  if (cmd === '/logout') {
+    const current = await agentByChat(chatId);
+    if (!current) return tg.sendMessage(chatId, 'انت مش داخل أصلاً.');
+    current.telegramChatId = null;
+    await current.save();
+    pending.delete(String(chatId));
+    return tg.sendMessage(chatId, 'تم الخروج');
   }
   if (cmd === '/id') return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>');
 

@@ -35,6 +35,8 @@ const setMyCommands = () =>
       { command: 'mine', description: 'الأوردرات اللي معايا' },
       { command: 'done', description: 'تم التسليم: /done D5-100001' },
       { command: 'fail', description: 'مرتجع: /fail D5-100001 السبب' },
+      { command: 'login', description: 'دخول بحساب المندوب' },
+      { command: 'logout', description: 'خروج من الحساب' },
     ],
   });
 
