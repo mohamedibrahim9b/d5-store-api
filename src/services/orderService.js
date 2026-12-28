@@ -35,10 +35,11 @@ function validateCustomer(raw = {}) {
     notes: cleanStr(raw.notes, 400),
   };
   const errors = {};
-  if (customer.name.length < 2) errors.name = 'الاسم مطلوب';
-  if (!customer.phone) errors.phone = 'رقم الجوال لازم يكون سعودي صحيح (05xxxxxxxx)';
-  if (!customer.city) errors.city = 'المدينة مطلوبة';
-  if (customer.address.length < 5) errors.address = 'العنوان مطلوب (الشارع ورقم المبنى)';
+  if (customer.name.length < 1) errors.name = 'الاسم مطلوب';
+  if (!customer.phone) errors.phone = 'رقم جوال سعودي: 05xxxxxxxx أو +9665xxxxxxxx';
+  if (!customer.city) errors.city = 'اختار المدينة';
+  // any written address is accepted — only a truly empty box is rejected
+  if (customer.address.length < 1) errors.address = 'العنوان مطلوب';
   if (customer.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customer.email)) errors.email = 'البريد غير صحيح';
   if (Object.keys(errors).length) {
     throw ApiError.badRequest('INVALID_CUSTOMER', 'بيانات العميل ناقصة أو غير صحيحة', errors);

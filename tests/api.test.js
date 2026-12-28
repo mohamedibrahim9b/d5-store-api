@@ -316,3 +316,43 @@ test('admin endpoints reject anonymous and agent tokens', async () => {
   const res = await request(app).get('/api/admin/orders').set('Authorization', 'Bearer ' + login.body.token);
   assert.equal(res.status, 403);
 });
+
+test('a one-character address like "0" is accepted', async () => {
+  const res = await request(app)
+    .post('/api/orders')
+    .send({
+      customer: { ...goodCustomer, name: 'م', address: '0' },
+      items: [{ sku: 'SH-BH-BLK', qty: 1 }],
+    });
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  const order = await Order.findOne({ orderNumber: res.body.order.orderNumber });
+  assert.equal(order.customer.address, '0');
+});
+
+test('phone accepts 05, +9665, 9665 and spaces', async () => {
+  for (const [input, expected] of [
+    ['0551234567', '0551234567'],
+    ['+966 55 123 4567', '0551234567'],
+    ['966551234567', '0551234567'],
+    ['05 5123 4567', '0551234567'],
+  ]) {
+    const res = await request(app)
+      .post('/api/orders')
+      .send({ customer: { ...goodCustomer, phone: input }, items: [{ sku: 'SH-BH-BLK', qty: 1 }] });
+    assert.equal(res.status, 201, input + ' -> ' + JSON.stringify(res.body));
+    const order = await Order.findOne({ orderNumber: res.body.order.orderNumber });
+    assert.equal(order.customer.phone, expected);
+  }
+});
+
+test('only truly empty required boxes are rejected', async () => {
+  const res = await request(app)
+    .post('/api/orders')
+    .send({
+      customer: { name: 'عميل', phone: '0551234567', city: 'الرياض', address: '   ' },
+      items: [{ sku: 'SH-BH-BLK', qty: 1 }],
+    });
+  assert.equal(res.status, 400);
+  assert.ok(res.body.error.details.address);
+  assert.equal(res.body.error.details.name, undefined);
+});
