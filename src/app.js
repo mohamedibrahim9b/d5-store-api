@@ -16,13 +16,22 @@ app.use(
 app.use(express.json({ limit: '200kb' }));
 if (config.env !== 'test') app.use(morgan('tiny'));
 
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
   const states = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+  let adminExists = null;
+  try {
+    // eslint-disable-next-line global-require
+    const Agent = require('./models/Agent');
+    adminExists = Boolean(await Agent.exists({ role: 'admin' }));
+  } catch (e) {
+    adminExists = null;
+  }
   res.json({
     ok: mongoose.connection.readyState === 1,
     db: states[mongoose.connection.readyState] || 'unknown',
     uptime: Math.round(process.uptime()),
     time: new Date().toISOString(),
+    adminExists,
   });
 });
 

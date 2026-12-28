@@ -167,7 +167,10 @@ router.patch(
     if (body.taxRate !== undefined) s.taxRate = Math.max(0, Math.min(1, Number(body.taxRate) || 0));
     if (Array.isArray(body.shipping)) s.shipping = body.shipping;
     if (Array.isArray(body.cities)) s.cities = body.cities;
-    if (body.discounts && typeof body.discounts === 'object') s.discounts = body.discounts;
+    if (body.discounts && typeof body.discounts === 'object') {
+      s.discounts = body.discounts;
+      s.markModified('discounts');
+    }
     await s.save();
     res.json({ settings: s });
   })

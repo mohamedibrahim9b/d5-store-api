@@ -28,9 +28,19 @@ async function seedAll({ log = console.log } = {}) {
   }
 
   const settings = await Setting.getStore();
-  if (!settings.shipping || settings.shipping.length === 0) settings.shipping = storeSettings.shipping;
-  if (!settings.cities || settings.cities.length === 0) settings.cities = storeSettings.cities;
-  if (!settings.discounts || Object.keys(settings.discounts || {}).length === 0) settings.discounts = storeSettings.discounts;
+  if (!settings.shipping || settings.shipping.length === 0) {
+    settings.shipping = storeSettings.shipping;
+    settings.markModified('shipping');
+  }
+  if (!settings.cities || settings.cities.length === 0) {
+    settings.cities = storeSettings.cities;
+    settings.markModified('cities');
+  }
+  const couponCount = settings.discounts ? Object.keys(Object.fromEntries(settings.discounts)).length : 0;
+  if (couponCount === 0) {
+    settings.discounts = storeSettings.discounts;
+    settings.markModified('discounts');
+  }
   settings.storeName = settings.storeName || storeSettings.storeName;
   settings.currencyLabel = settings.currencyLabel || storeSettings.currencyLabel;
   settings.taxRate = settings.taxRate || storeSettings.taxRate;
