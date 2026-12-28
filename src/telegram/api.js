@@ -28,15 +28,16 @@ const deleteMessage = (chatId, messageId) => call('deleteMessage', { chat_id: ch
 
 const getUpdates = (offset, timeout = 25) => call('getUpdates', { offset, timeout, allowed_updates: ['message', 'callback_query'] });
 
+/* القائمة تطلع أمر وكلمة واحدة بس — الأوصاف الطويلة كانت بتزحم الشاشة */
 const setMyCommands = () =>
   call('setMyCommands', {
     commands: [
-      { command: 'orders', description: 'الأوردرات المتاحة في مدينتي' },
-      { command: 'mine', description: 'الأوردرات اللي معايا' },
-      { command: 'done', description: 'تم التسليم: /done D5-100001' },
-      { command: 'fail', description: 'مرتجع: /fail D5-100001 السبب' },
-      { command: 'login', description: 'دخول بحساب المندوب' },
-      { command: 'logout', description: 'خروج من الحساب' },
+      { command: 'orders', description: 'طلبات' },
+      { command: 'mine', description: 'معايا' },
+      { command: 'done', description: 'تسليم' },
+      { command: 'fail', description: 'مرتجع' },
+      { command: 'login', description: 'دخول' },
+      { command: 'logout', description: 'خروج' },
     ],
   });
 
