@@ -406,3 +406,62 @@ test('six wrong passwords lock the account for a while', async () => {
   const right = await request(app).post('/api/auth/login').send({ email: 'admin@d5.test', password: 'admin-pass-123' });
   assert.equal(right.status, 429);
 });
+
+test('quote endpoint prices the cart on the server (tax, shipping, coupon)', async () => {
+  const res = await request(app)
+    .post('/api/orders/quote')
+    .send({ items: [{ sku: 'SH-BH-BLK', qty: 1 }], couponCode: 'WELCOME10', shippingMethod: 'express' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const t = res.body.totals;
+  assert.equal(t.subtotal, 449);
+  assert.equal(t.discount, 44.9);
+  assert.equal(t.shippingCost, 49);
+  assert.equal(t.vat, 60.62);
+  assert.equal(t.total, 513.72);
+  assert.equal(res.body.items[0].price, 449);
+});
+
+test('quote rejects an empty cart and unknown products', async () => {
+  const empty = await request(app).post('/api/orders/quote').send({ items: [] });
+  assert.equal(empty.status, 400);
+  assert.equal(empty.body.error.code, 'EMPTY_CART');
+  const unknown = await request(app).post('/api/orders/quote').send({ items: [{ sku: 'NOPE', qty: 1 }] });
+  assert.equal(unknown.status, 400);
+  assert.equal(unknown.body.error.code, 'UNKNOWN_PRODUCT');
+});
+
+test('admin can add a product with a GLB model and a hall slot', async () => {
+  /* admin مستقل: اختبار القفل اللي فوق بيقفل admin@d5.test من نفس الـIP */
+  const admin2 = new Agent({ name: 'Admin2', email: 'admin2@d5.test', role: 'admin' });
+  await admin2.setPassword('admin-pass-123');
+  await admin2.save();
+  const login2 = await request(app).post('/api/auth/login').send({ email: 'admin2@d5.test', password: 'admin-pass-123' });
+  assert.equal(login2.status, 200, JSON.stringify(login2.body));
+  const token = login2.body.token;
+  const created = await request(app)
+    .post('/api/admin/products')
+    .set('Authorization', 'Bearer ' + token)
+    .send({ sku: 'SH-NEW-01', nameAr: 'حذاء جديد', price: 399, stock: 5, glbPath: 'assets/products/shelf/new-shelf.glb', slot: 7 });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.product.slot, 7);
+  assert.equal(created.body.product.glbPath, 'assets/products/shelf/new-shelf.glb');
+
+  const publicList = await request(app).get('/api/products');
+  const found = publicList.body.products.find((p) => p.sku === 'SH-NEW-01');
+  assert.ok(found, 'new product is public');
+  assert.equal(found.slot, 7);
+
+  const dup = await request(app)
+    .post('/api/admin/products')
+    .set('Authorization', 'Bearer ' + token)
+    .send({ sku: 'SH-NEW-01', nameAr: 'مكرر', price: 1 });
+  assert.equal(dup.status, 409);
+  assert.equal(dup.body.error.code, 'SKU_TAKEN');
+
+  const badSlot = await request(app)
+    .post('/api/admin/products')
+    .set('Authorization', 'Bearer ' + token)
+    .send({ sku: 'SH-NEW-02', nameAr: 'سلوت غلط', price: 1, slot: 500 });
+  assert.equal(badSlot.status, 400);
+  assert.equal(badSlot.body.error.code, 'BAD_SLOT');
+});

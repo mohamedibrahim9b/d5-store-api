@@ -142,8 +142,55 @@ router.patch(
     }
     if (req.body.active !== undefined) product.active = Boolean(req.body.active);
     if (req.body.nameAr !== undefined) product.nameAr = String(req.body.nameAr).slice(0, 120);
+    if (req.body.nameEn !== undefined) product.nameEn = String(req.body.nameEn).slice(0, 120);
+    if (req.body.desc !== undefined) product.desc = String(req.body.desc).slice(0, 600);
+    if (req.body.category !== undefined) product.category = String(req.body.category).slice(0, 60);
+    if (req.body.glbPath !== undefined) product.glbPath = String(req.body.glbPath).slice(0, 300);
+    if (req.body.slot !== undefined) {
+      const raw = req.body.slot;
+      if (raw === null || raw === '' || raw === 0) product.slot = null;
+      else {
+        const n = Math.floor(Number(raw));
+        if (!Number.isFinite(n) || n < 1 || n > 120) throw ApiError.badRequest('BAD_SLOT', 'مكان المعرض من ١ لـ ١٢٠');
+        product.slot = n;
+      }
+    }
     await product.save();
     res.json({ product: product.publicView() });
+  })
+);
+
+router.post(
+  '/products',
+  asyncHandler(async (req, res) => {
+    const b = req.body || {};
+    const sku = String(b.sku || '').trim().toUpperCase();
+    const nameAr = String(b.nameAr || '').trim();
+    if (!sku) throw ApiError.badRequest('SKU_REQUIRED', 'رمز المنتج (SKU) مطلوب');
+    if (!nameAr) throw ApiError.badRequest('NAME_REQUIRED', 'اسم المنتج مطلوب');
+    if (await Product.findOne({ sku })) throw ApiError.conflict('SKU_TAKEN', 'الرمز ده مستخدم بالفعل', { sku });
+    const slotRaw = b.slot;
+    let slot = null;
+    if (slotRaw !== undefined && slotRaw !== null && slotRaw !== '' && Number(slotRaw) !== 0) {
+      const n = Math.floor(Number(slotRaw));
+      if (!Number.isFinite(n) || n < 1 || n > 120) throw ApiError.badRequest('BAD_SLOT', 'مكان المعرض من ١ لـ ١٢٠');
+      slot = n;
+    }
+    const product = await Product.create({
+      sku,
+      nameAr,
+      nameEn: String(b.nameEn || '').slice(0, 120),
+      desc: String(b.desc || '').slice(0, 600),
+      price: Math.max(0, Number(b.price) || 0),
+      oldPrice: b.oldPrice === undefined || b.oldPrice === null || b.oldPrice === '' ? null : Math.max(0, Number(b.oldPrice) || 0),
+      stock: Math.max(0, Math.floor(Number(b.stock) || 0)),
+      glbPath: String(b.glbPath || '').slice(0, 300),
+      slot,
+      category: String(b.category || '').slice(0, 60),
+      active: b.active === undefined ? true : Boolean(b.active),
+      sortOrder: Number(b.sortOrder) || 0,
+    });
+    res.status(201).json({ product: product.publicView() });
   })
 );
 

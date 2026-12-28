@@ -7,6 +7,7 @@ const ApiError = require('../utils/ApiError');
 const config = require('../config');
 const { rateLimit } = require('../middleware/rateLimit');
 const orderService = require('../services/orderService');
+const pricing = require('../services/pricing');
 const { trackMany } = require('../services/eventService');
 const { normalizeSaudiPhone } = require('../utils/phone');
 const { ORDER_STATUS_AR } = require('../models/Order');
@@ -35,6 +36,24 @@ router.get(
       shipping: (s.shipping || []).filter((x) => x.active !== false),
       cities: s.cities,
       freeShippingThreshold: s.freeShippingThreshold,
+    });
+  })
+);
+
+/* حساب السلة على السيرفر — نفس دالة حساب الأوردر، عشان العميل ما يحسبش حاجة بنفسه */
+router.post(
+  '/orders/quote',
+  rateLimit({ ...config.rateLimits.events, key: 'ip' }),
+  asyncHandler(async (req, res) => {
+    const body = req.body || {};
+    const items = await pricing.priceItems(body.items);
+    const totals = pricing.computeTotals(items, await pricing.getStoreSettings(), {
+      couponCode: body.couponCode,
+      shippingMethod: body.shippingMethod,
+    });
+    res.json({
+      items: items.map((i) => ({ sku: i.sku, name: i.name, price: i.price, qty: i.qty })),
+      totals,
     });
   })
 );
