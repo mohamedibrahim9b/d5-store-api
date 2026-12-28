@@ -26,9 +26,13 @@ app.get('/api/health', async (req, res) => {
   } catch (e) {
     adminExists = null;
   }
+  /* host بس (من غير يوزر أو باسورد) عشان نعرف متصلين بـAtlas ولا in-memory */
+  const host = (mongoose.connection.host || '').replace(/^.*@/, '');
   res.json({
     ok: mongoose.connection.readyState === 1,
     db: states[mongoose.connection.readyState] || 'unknown',
+    dbHost: host || null,
+    dbName: mongoose.connection.name || null,
     uptime: Math.round(process.uptime()),
     time: new Date().toISOString(),
     adminExists,
