@@ -17,6 +17,7 @@ const { newOrderMessage, customerMessage, money } = require('./messages');
    ومبتتسجلش في أي مكان — اللي بيتحفظ هو chatId بس. */
 const pending = new Map(); // chatId -> { step: 'email' | 'password', email }
 const attempts = new Map(); // chatId -> { count, firstAt, blockedUntil }
+const MENU = '/orders — أوردرات مدينتي\n/mine — اللي معايا\n/done — تسليم\n/fail — مرتجع';
 const MAX_TRIES = 5;
 const TRY_WINDOW = 15 * 60 * 1000;
 const BLOCK_FOR = 15 * 60 * 1000;
@@ -84,12 +85,7 @@ async function takePassword(chatId, messageId, password) {
   }
   agent.telegramChatId = String(chatId);
   await agent.save();
-  return tg.sendMessage(
-    chatId,
-    'تم الربط: ' + agent.name + (agent.city ? ' — ' + agent.city : '') +
-      (agent.city ? '' : '\n⚠️ مفيش مدينة على حسابك، كلّم الأدمن.') +
-      '\n\n/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا'
-  );
+  return tg.sendMessage(chatId, agent.name ? 'تم الربط: ' + agent.name : 'تم الربط ✅');
 }
 
 /** توافق قديم: ربط مباشر بالإيميل من غير باسوورد (مستخدمش في البوت). */
@@ -184,7 +180,7 @@ async function handleCommand(msg) {
   if (!agent && cmd !== '/start') return tg.sendMessage(chatId, 'ابعت /start الأول.');
 
   if (cmd === '/start') {
-    if (agent) return tg.sendMessage(chatId, 'أهلاً ' + agent.name + '\n/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا');
+    if (agent) return tg.sendMessage(chatId, 'أهلاً ' + agent.name);
     return askEmail(chatId);
   }
   if (cmd === '/id') return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>');
@@ -196,7 +192,7 @@ async function handleCommand(msg) {
     return handleClose(chatId, agent, cmd, rest);
   }
 
-  return tg.sendMessage(chatId, '/orders أوردرات مدينتي\n/mine الأوردرات اللي معايا\n/done رقم — تم التسليم\n/fail رقم — مرتجع');
+  return tg.sendMessage(chatId, MENU);
 }
 
 async function handleCallback(query) {

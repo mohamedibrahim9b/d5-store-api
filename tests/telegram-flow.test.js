@@ -91,8 +91,7 @@ test('/start asks for the email, then the password, then links and saves telegra
   assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, undefined);
 
   await bot.handleUpdate({ message: { chat: { id: 111 }, message_id: 9001, text: '123456agentN' } });
-  assert.match(last(), /تم الربط: مندوب — الرياض/);
-  assert.match(last(), /\/orders أوردرات مدينتي/);
+  assert.equal(last(), 'تم الربط: مندوب');
 
   const agent = await Agent.findOne({ email: 'agent1@d5store.sa' });
   assert.equal(agent.telegramChatId, '111');
@@ -203,8 +202,7 @@ test('/id returns the chat id and unknown commands show the short list', async (
   await bot.handleCommand({ chat: { id: 111 }, text: '/id' });
   assert.match(last(), /111/);
   await bot.handleCommand({ chat: { id: 111 }, text: '/whatever' });
-  assert.match(last(), /\/orders أوردرات مدينتي/);
-  assert.match(last(), /\/done رقم — تم التسليم/);
+  assert.equal(last(), '/orders — أوردرات مدينتي\n/mine — اللي معايا\n/done — تسليم\n/fail — مرتجع');
 });
 
 test('an agent with no city sees no orders at all', async () => {
