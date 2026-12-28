@@ -172,6 +172,11 @@ async function changeStatus(orderId, nextStatus, opts = {}) {
     if (nextStatus === 'cancelled') await stock.releaseStock(updated.items);
     if (nextStatus === 'delivered') await stock.settleDelivered(updated.items);
     if (nextStatus === 'returned') await stock.settleReturned(updated.items);
+  } else if (current.stockState === 'delivered' && nextStatus === 'returned') {
+    /* the pieces left stock at delivery: a return puts them back on the shelf.
+       The status guard above (findOneAndUpdate on the previous status) makes this
+       run once per order, so a return cannot be counted twice. */
+    await stock.restoreReturned(updated.items);
   }
 
   if (updated.agentId) {

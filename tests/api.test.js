@@ -201,6 +201,62 @@ test('cancel releases stock, deliver settles it', async () => {
   assert.equal(p.reserved, 0);
 });
 
+test('return after delivery puts the pieces back in stock', async () => {
+  const { token } = await makeAdmin();
+  const created = await request(app)
+    .post('/api/orders')
+    .send({ customer: goodCustomer, items: [{ sku: 'SH-BH-BLK', qty: 2 }] });
+  const id = (await Order.findOne({ orderNumber: created.body.order.orderNumber }))._id;
+  const setStatus = (status, body = {}) =>
+    request(app)
+      .patch(`/api/admin/orders/${id}/status`)
+      .set('Authorization', 'Bearer ' + token)
+      .send({ status, ...body });
+
+  assert.equal((await setStatus('confirmed')).status, 200);
+  assert.equal((await setStatus('assigned', { agentId: null })).status, 200);
+  assert.equal((await setStatus('out_for_delivery')).status, 200);
+  assert.equal((await setStatus('delivered')).status, 200);
+  let p = await Product.findOne({ sku: 'SH-BH-BLK' });
+  assert.equal(p.stock, 12, 'delivery takes the pieces out of stock');
+  assert.equal(p.reserved, 0);
+
+  const returned = await setStatus('returned', { reason: 'العميل رجّع المقاس' });
+  assert.equal(returned.status, 200, JSON.stringify(returned.body));
+  p = await Product.findOne({ sku: 'SH-BH-BLK' });
+  assert.equal(p.stock, 14, 'a return after delivery brings the pieces back');
+  assert.equal(p.reserved, 0);
+
+  /* the same order cannot be returned twice: no second stock bump */
+  const again = await setStatus('returned', { reason: 'مكرر' });
+  assert.equal(again.status, 409);
+  assert.equal(again.body.error.code, 'BAD_TRANSITION');
+  p = await Product.findOne({ sku: 'SH-BH-BLK' });
+  assert.equal(p.stock, 14, 'a repeated return never counts twice');
+});
+
+test('return before delivery releases the reservation only', async () => {
+  const { token } = await makeAdmin();
+  const created = await request(app)
+    .post('/api/orders')
+    .send({ customer: goodCustomer, items: [{ sku: 'SH-BH-BLK', qty: 3 }] });
+  const id = (await Order.findOne({ orderNumber: created.body.order.orderNumber }))._id;
+  const setStatus = (status, body = {}) =>
+    request(app)
+      .patch(`/api/admin/orders/${id}/status`)
+      .set('Authorization', 'Bearer ' + token)
+      .send({ status, ...body });
+
+  assert.equal((await setStatus('confirmed')).status, 200);
+  assert.equal((await setStatus('assigned', { agentId: null })).status, 200);
+  assert.equal((await setStatus('out_for_delivery')).status, 200);
+  const returned = await setStatus('returned', { reason: 'العميل رفض الاستلام' });
+  assert.equal(returned.status, 200, JSON.stringify(returned.body));
+  const p = await Product.findOne({ sku: 'SH-BH-BLK' });
+  assert.equal(p.stock, 14, 'nothing was taken out, so nothing comes back');
+  assert.equal(p.reserved, 0, 'the reservation is released');
+});
+
 test('invalid transition is refused', async () => {
   const { token } = await makeAdmin();
   const created = await request(app)

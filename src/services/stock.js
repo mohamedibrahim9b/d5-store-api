@@ -43,11 +43,18 @@ async function settleDelivered(items) {
   }
 }
 
-/** returned: the pieces came back, reservation released, stock unchanged */
+/** returned before delivery: reservation released, stock was never touched */
 async function settleReturned(items) {
   for (const item of items) {
     await Product.updateOne({ sku: item.sku }, { $inc: { reserved: -item.qty } });
   }
 }
 
-module.exports = { reserveStock, releaseStock, settleDelivered, settleReturned };
+/** returned after delivery: the pieces are back on the shelf, so stock goes up again */
+async function restoreReturned(items) {
+  for (const item of items) {
+    await Product.updateOne({ sku: item.sku }, { $inc: { stock: item.qty } });
+  }
+}
+
+module.exports = { reserveStock, releaseStock, settleDelivered, settleReturned, restoreReturned };
