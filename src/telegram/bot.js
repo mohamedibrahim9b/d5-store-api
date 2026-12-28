@@ -171,6 +171,22 @@ async function notifyAgentsNewOrder(order) {
   }
 }
 
+/** Tell the admin chat that a new order landed. */
+async function notifyAdminNewOrder(order) {
+  if (!tg.token() || !tg.adminChatId()) return;
+  try {
+    await tg.sendMessage(
+      tg.adminChatId(),
+      '🛒 <b>أوردر جديد</b>\n<b>' + order.orderNumber + '</b> — ' + order.customer.city + '\n' +
+        order.items.reduce((s, i) => s + i.qty, 0) + ' قطعة · تحصيل ' + money(order.total) +
+        '\nللتحويل لـ«مؤكد»: الداشبورد → الأوردرات'
+    );
+    console.log('[telegram] admin notified about ' + order.orderNumber);
+  } catch (err) {
+    console.error('[telegram] admin notify failed', err.message);
+  }
+}
+
 /** Confirmed orders nobody took in 10 minutes go to the admin chat. */
 function startUnclaimedWatch() {
   if (!tg.token() || !tg.adminChatId()) return;
@@ -203,4 +219,4 @@ function startBot() {
   return true;
 }
 
-module.exports = { startBot, notifyAgentsNewOrder, linkAgent, handleCommand };
+module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, linkAgent, handleCommand };

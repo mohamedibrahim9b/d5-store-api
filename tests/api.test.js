@@ -389,3 +389,20 @@ test('an agent without a city sees no available orders', async () => {
   assert.equal(res.status, 200);
   assert.equal(res.body.count, 0);
 });
+
+test('six wrong passwords lock the account for a while', async () => {
+  await makeAdmin();
+  const attempt = () =>
+    request(app).post('/api/auth/login').send({ email: 'admin@d5.test', password: 'wrong-password' });
+
+  for (let i = 0; i < 5; i++) {
+    const r = await attempt();
+    assert.equal(r.status, 401);
+  }
+  const blocked = await attempt();
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.body.error.code, 'TOO_MANY_ATTEMPTS');
+
+  const right = await request(app).post('/api/auth/login').send({ email: 'admin@d5.test', password: 'admin-pass-123' });
+  assert.equal(right.status, 429);
+});

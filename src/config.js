@@ -7,7 +7,7 @@ const config = {
   port: num(process.env.PORT, 8080),
   mongoUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/d5store',
   jwtSecret: process.env.JWT_SECRET || 'dev-only-insecure-secret',
-  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '24h',
   admin: {
     name: process.env.ADMIN_NAME || 'Admin',
     email: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),

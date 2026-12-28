@@ -113,6 +113,13 @@ async function createOrder(payload, ctx = {}) {
     userAgent: ctx.userAgent,
   });
 
+  try {
+    // eslint-disable-next-line global-require
+    require('../telegram/bot').notifyAdminNewOrder(order).catch(() => {});
+  } catch (e) {
+    /* bot is optional */
+  }
+
   return { order, duplicate: false };
 }
 
