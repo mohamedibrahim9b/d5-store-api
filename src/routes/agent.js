@@ -12,7 +12,11 @@ router.get(
   '/orders/available',
   asyncHandler(async (req, res) => {
     const filter = { status: 'confirmed', agentId: null };
-    if (req.user.role === 'agent' && req.user.city) filter['customer.city'] = req.user.city;
+    if (req.user.role === 'agent') {
+      // an agent only ever sees his own city; without one he sees nothing
+      if (!req.user.city) return res.json({ count: 0, orders: [], note: 'مفيش مدينة متسجلة لحسابك، كلّم الأدمن' });
+      filter['customer.city'] = req.user.city;
+    }
     const orders = await Order.find(filter).sort({ createdAt: 1 }).limit(100);
     res.json({ count: orders.length, orders: orders.map((o) => o.adminView()) });
   })

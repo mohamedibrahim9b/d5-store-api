@@ -378,3 +378,14 @@ test('a customer sees his own orders by phone and nothing else', async () => {
   const bad = await request(app).get('/api/orders/mine?phone=123');
   assert.equal(bad.status, 400);
 });
+
+test('an agent without a city sees no available orders', async () => {
+  const a = new Agent({ name: 'بدون مدينة', email: 'nocity@d5.test', role: 'agent', city: '' });
+  await a.setPassword('agent-pass-123');
+  await a.save();
+  await request(app).post('/api/orders').send({ customer: goodCustomer, items: [{ sku: 'SH-BH-BLK', qty: 1 }] });
+  const login = await request(app).post('/api/auth/login').send({ email: 'nocity@d5.test', password: 'agent-pass-123' });
+  const res = await request(app).get('/api/agent/orders/available').set('Authorization', 'Bearer ' + login.body.token);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.count, 0);
+});
