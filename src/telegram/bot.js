@@ -219,6 +219,8 @@ async function handleCommand(msg) {
   }
   if (cmd === '/id') {
     const linked = await userByChat(chatId);
+    /* نسجّل الرقم في اللوج عشان نقدر نضبط إشعارات الأدمن من غير ما نطلب من حد ينسخه */
+    console.log('[telegram] /id from chat ' + chatId + (linked ? ' linked=' + linked.email : ' unlinked'));
     const who = linked ? '\nمربوط بـ: ' + linked.email + (linked.role === 'admin' ? ' (أدمن)' : '') : '';
     return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>' + who);
   }
