@@ -44,9 +44,10 @@ function noteWrong(chatId) {
   return Math.max(0, MAX_TRIES - a.count);
 }
 
-async function askEmail(chatId) {
+async function askEmail(chatId, note) {
   pending.set(String(chatId), { step: 'email', email: '' });
-  await tg.sendMessage(chatId, 'اكتب إيميلك اللي الأدمن عملك بيه الحساب.');
+  const line = note ? note + '\n\n' : '';
+  await tg.sendMessage(chatId, line + 'اكتب إيميلك اللي الأدمن عملك بيه الحساب.');
 }
 
 async function takeEmail(chatId, text) {
@@ -83,6 +84,9 @@ async function takePassword(chatId, messageId, password) {
   if (agent.telegramChatId && String(agent.telegramChatId) !== String(chatId)) {
     return tg.sendMessage(chatId, 'الإيميل ده مربوط بشات تاني. كلّم الأدمن.');
   }
+  /* شات واحد = حساب واحد: لو الشات ده مربوط بحساب تاني (مندوب مثلاً)، نفكّه
+     عشان مفيش إشعارات مكررة ولا رسايل متضاربة */
+  await Agent.updateMany({ telegramChatId: String(chatId), _id: { $ne: agent._id } }, { $set: { telegramChatId: null } });
   agent.telegramChatId = String(chatId);
   await agent.save();
   if (agent.role === 'admin') {
@@ -200,12 +204,19 @@ async function handleCommand(msg) {
 
   const agent = await agentByChat(chatId);
   /* /id لازم يشتغل قبل الدخول — عشان تقدر تعرف رقم الشات وتحطه في الإعدادات */
-  if (!agent && cmd !== '/start' && cmd !== '/login' && cmd !== '/id') return tg.sendMessage(chatId, 'ابعت /login الأول.');
+  if (!agent && cmd !== '/start' && cmd !== '/login' && cmd !== '/id') {
+    const linked = await userByChat(chatId);
+    if (linked && linked.role === 'admin') {
+      if (cmd === '/logout') { linked.telegramChatId = null; await linked.save(); pending.delete(String(chatId)); return tg.sendMessage(chatId, 'تم الخروج'); }
+      return tg.sendMessage(chatId, 'انت داخل كأدمن: ' + linked.email + '\nالأوردرات بتتدار من الداشبورد، وإشعارات كل أوردر جديد بتوصلك هنا.');
+    }
+    return tg.sendMessage(chatId, 'ابعت /login الأول.');
+  }
 
   if (cmd === '/start' || cmd === '/login') {
-    if (agent) return tg.sendMessage(chatId, 'انت داخل بالفعل: ' + agent.name + '\n/logout للخروج');
-    const linked = await userByChat(chatId);
-    if (linked && linked.role === 'admin') return tg.sendMessage(chatId, 'الشات ده مربوط كأدمن: ' + linked.email + '\n/logout للخروج');
+    /* مربوط بحساب؟ نسمح بتبديله بالإيميل التاني بدل ما نقفله — شات واحد لحساب واحد */
+    const linkedNow = await userByChat(chatId);
+    if (linkedNow) return askEmail(chatId, 'انت مربوط حالياً بـ: ' + linkedNow.email + '\nلو عايز تفضل زي ما انت، اكتب /logout وخلاص.');
     return askEmail(chatId);
   }
 
@@ -300,8 +311,11 @@ async function pollLoop() {
 /** Push a newly confirmed order to every active agent in its city. */
 async function notifyAgentsNewOrder(order) {
   if (!tg.token()) return;
+  const admins = await adminChatIds();
   const agents = await Agent.find({ role: 'agent', active: true, telegramChatId: { $ne: null }, city: order.customer.city });
   for (const agent of agents) {
+    /* لو الشات ده شات أدمن كمان، الأدمن بياخد إشعاره — مش هنبعتله مرتين */
+    if (admins.includes(String(agent.telegramChatId))) continue;
     try {
       await tg.sendMessage(agent.telegramChatId, newOrderMessage(order), {
         reply_markup: { inline_keyboard: [[{ text: 'استلم الطلب', callback_data: 'claim:' + order._id }]] },

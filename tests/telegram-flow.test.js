@@ -286,10 +286,11 @@ test('/logout unlinks the chat and later commands ask for /login', async () => {
   assert.match(last(), /اكتب إيميلك/);
 });
 
-test('/login while already linked says so', async () => {
+test('/login while already linked offers to switch accounts', async () => {
   await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
   await bot.handleCommand({ chat: { id: 111 }, text: '/login' });
-  assert.match(last(), /انت داخل بالفعل: مندوب/);
+  assert.match(last(), /انت مربوط حالياً بـ: agent1@d5store\.sa/);
+  assert.match(last(), /اكتب إيميلك/);
 });
 
 test('/logout when not linked says so', async () => {
@@ -332,6 +333,24 @@ test('cancelling an order tells the agent who had it', async () => {
   assert.equal(notice.chatId, '111');
   assert.match(notice.text, /D5-100902/);
   assert.match(notice.text, /العميل غيّر رأيه/);
+});
+
+test('one chat belongs to one account: an admin login takes it from the agent', async () => {
+  await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '444' });
+  const admin = new Agent({ name: 'صاحب المتجر', email: 'owner@d5.test', role: 'admin', active: true });
+  await admin.setPassword('owner-pass-123');
+  await admin.save();
+
+  await bot.handleUpdate({ message: { chat: { id: 444 }, text: '/login' } });
+  await bot.handleUpdate({ message: { chat: { id: 444 }, text: 'owner@d5.test' } });
+  await bot.handleUpdate({ message: { chat: { id: 444 }, message_id: 9201, text: 'owner-pass-123' } });
+
+  assert.equal((await Agent.findOne({ email: 'owner@d5.test' })).telegramChatId, '444');
+  assert.equal((await Agent.findOne({ email: 'agent1@d5store.sa' })).telegramChatId, null, 'the agent must lose the chat');
+
+  /* agent-only commands now answer as an admin, not "login first" */
+  await bot.handleCommand({ chat: { id: 444 }, text: '/orders' });
+  assert.match(last(), /انت داخل كأدمن/);
 });
 
 test('claiming a cancelled order says it was cancelled, not taken by someone else', async () => {
