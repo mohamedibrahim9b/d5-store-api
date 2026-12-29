@@ -11,7 +11,7 @@ const Agent = require('../models/Agent');
 const Order = require('../models/Order');
 const orderService = require('../services/orderService');
 const tg = require('./api');
-const { newOrderMessage, customerMessage, money } = require('./messages');
+const { newOrderMessage, customerMessage, cancelledMessage, money } = require('./messages');
 
 /* الربط على خطوتين: إيميل، وبعده باسوورد. الباسوورد بتتمسح من الشات فورًا
    ومبتتسجلش في أي مكان — اللي بيتحفظ هو chatId بس. */
@@ -69,7 +69,7 @@ async function takePassword(chatId, messageId, password) {
   const left = blockedFor(chatId);
   if (left) return tg.sendMessage(chatId, 'محاولات كتير. جرّب بعد ' + Math.ceil(left / 60000) + ' دقيقة.');
 
-  const agent = await Agent.findOne({ email: st.email, role: 'agent', active: true });
+  const agent = await Agent.findOne({ email: st.email, active: true });
   const ok = agent && password && (await agent.checkPassword(password));
   if (!ok) {
     const remaining = noteWrong(chatId);
@@ -85,6 +85,10 @@ async function takePassword(chatId, messageId, password) {
   }
   agent.telegramChatId = String(chatId);
   await agent.save();
+  if (agent.role === 'admin') {
+    console.log('[telegram] admin linked to chat ' + chatId + ' (' + agent.email + ')');
+    return tg.sendMessage(chatId, 'تم الربط ✅\nهيوصلك هنا إشعار كل أوردر جديد، والأوردرات اللي مستنية مندوب.');
+  }
   return tg.sendMessage(chatId, agent.name ? 'تم الربط: ' + agent.name : 'تم الربط ✅');
 }
 
@@ -101,6 +105,24 @@ async function linkAgent(chatId, email) {
 
 async function agentByChat(chatId) {
   return Agent.findOne({ telegramChatId: String(chatId), role: 'agent', active: true });
+}
+
+/** أي حساب مربوط بالشات — مندوب أو أدمن (الأدمن محتاج الشات عشان إشعار الأوردرات) */
+async function userByChat(chatId) {
+  return Agent.findOne({ telegramChatId: String(chatId), active: true });
+}
+
+/** كل شاتات الأدمن: اللي في الإعدادات + أي أدمن عامل /login في البوت */
+async function adminChatIds() {
+  const ids = [];
+  const fromEnv = String(tg.adminChatId() || '').trim();
+  if (fromEnv) ids.push(fromEnv);
+  const admins = await Agent.find({ role: 'admin', active: true, telegramChatId: { $nin: [null, ''] } });
+  for (const a of admins) {
+    const id = String(a.telegramChatId || '').trim();
+    if (id && !ids.includes(id)) ids.push(id);
+  }
+  return ids;
 }
 
 async function availableOrders(agent) {
@@ -177,22 +199,29 @@ async function handleCommand(msg) {
   const rest = parts.slice(1);
 
   const agent = await agentByChat(chatId);
-  if (!agent && cmd !== '/start' && cmd !== '/login') return tg.sendMessage(chatId, 'ابعت /login الأول.');
+  /* /id لازم يشتغل قبل الدخول — عشان تقدر تعرف رقم الشات وتحطه في الإعدادات */
+  if (!agent && cmd !== '/start' && cmd !== '/login' && cmd !== '/id') return tg.sendMessage(chatId, 'ابعت /login الأول.');
 
   if (cmd === '/start' || cmd === '/login') {
     if (agent) return tg.sendMessage(chatId, 'انت داخل بالفعل: ' + agent.name + '\n/logout للخروج');
+    const linked = await userByChat(chatId);
+    if (linked && linked.role === 'admin') return tg.sendMessage(chatId, 'الشات ده مربوط كأدمن: ' + linked.email + '\n/logout للخروج');
     return askEmail(chatId);
   }
 
   if (cmd === '/logout') {
-    const current = await agentByChat(chatId);
+    const current = await userByChat(chatId);
     if (!current) return tg.sendMessage(chatId, 'انت مش داخل أصلاً.');
     current.telegramChatId = null;
     await current.save();
     pending.delete(String(chatId));
     return tg.sendMessage(chatId, 'تم الخروج');
   }
-  if (cmd === '/id') return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>');
+  if (cmd === '/id') {
+    const linked = await userByChat(chatId);
+    const who = linked ? '\nمربوط بـ: ' + linked.email + (linked.role === 'admin' ? ' (أدمن)' : '') : '';
+    return tg.sendMessage(chatId, 'شاتك: <code>' + chatId + '</code>' + who);
+  }
 
   if (cmd === '/orders') return sendAvailable(chatId, agent);
   if (cmd === '/mine') return sendMine(chatId, agent);
@@ -216,7 +245,16 @@ async function handleCallback(query) {
       await tg.editMessage(chatId, query.message.message_id, newOrderMessage(order) + '\n\n✅ <b>الطلب معاك</b>');
       await tg.sendMessage(chatId, customerMessage(order));
     } catch (err) {
-      await tg.answerCallback(query.id, err.code === 'ALREADY_TAKEN' ? 'حد تاني خده' : 'تعذر استلام الطلب');
+      const msg = {
+        ORDER_CANCELLED: 'الطلب ده اتلغى خلاص',
+        ORDER_CLOSED: 'الطلب ده خلص خلاص',
+        ALREADY_TAKEN: 'حد تاني خده',
+        NOT_AVAILABLE: 'الطلب مش متاح دلوقتي',
+        OTHER_CITY: 'الطلب في مدينة تانية',
+        NO_CITY: 'مفيش مدينة على حسابك، كلّم الأدمن',
+      }[err.code] || 'تعذر استلام الطلب';
+      console.error('[telegram] claim failed ' + (err.code || '') + ' ' + err.message);
+      await tg.answerCallback(query.id, msg);
     }
   }
 }
@@ -273,34 +311,69 @@ async function notifyAgentsNewOrder(order) {
   }
 }
 
-/** Tell the admin chat that a new order landed. */
+/** Tell the admin chat that a new order landed. Loud when it cannot send. */
 async function notifyAdminNewOrder(order) {
-  if (!tg.token() || !tg.adminChatId()) return;
+  if (!tg.token()) {
+    console.error('[telegram] admin notify skipped: no bot token (' + order.orderNumber + ')');
+    return;
+  }
+  const ids = await adminChatIds();
+  if (!ids.length) {
+    console.error('[telegram] admin notify skipped: no admin chat id — set TELEGRAM_ADMIN_CHAT_ID or /login as admin in the bot (' + order.orderNumber + ')');
+    return;
+  }
+  for (const chatId of ids) {
+    try {
+      await tg.sendMessage(
+        chatId,
+        '🛒 <b>أوردر جديد</b>\n<b>' + order.orderNumber + '</b> — ' + order.customer.city + '\n' +
+          order.items.reduce((s, i) => s + i.qty, 0) + ' قطعة · تحصيل ' + money(order.total) +
+          '\nللتحويل لـ«مؤكد»: الداشبورد → الأوردرات'
+      );
+      console.log('[telegram] admin notified about ' + order.orderNumber + ' → ' + chatId);
+    } catch (err) {
+      console.error('[telegram] admin notify FAILED for ' + order.orderNumber + ' → ' + chatId + ': ' + err.message);
+    }
+  }
+}
+
+/** Tell the assigned agent his order was cancelled. */
+async function notifyAgentOrderCancelled(order, reason) {
+  if (!tg.token()) return;
+  if (!order.agentId) return;
+  const agent = await Agent.findById(order.agentId);
+  if (!agent || !agent.telegramChatId) {
+    console.error('[telegram] cancel notice skipped: agent not linked (' + order.orderNumber + ')');
+    return;
+  }
   try {
-    await tg.sendMessage(
-      tg.adminChatId(),
-      '🛒 <b>أوردر جديد</b>\n<b>' + order.orderNumber + '</b> — ' + order.customer.city + '\n' +
-        order.items.reduce((s, i) => s + i.qty, 0) + ' قطعة · تحصيل ' + money(order.total) +
-        '\nللتحويل لـ«مؤكد»: الداشبورد → الأوردرات'
-    );
-    console.log('[telegram] admin notified about ' + order.orderNumber);
+    await tg.sendMessage(agent.telegramChatId, cancelledMessage(order, reason));
+    console.log('[telegram] agent ' + agent.email + ' told ' + order.orderNumber + ' was cancelled');
   } catch (err) {
-    console.error('[telegram] admin notify failed', err.message);
+    console.error('[telegram] cancel notice FAILED for ' + order.orderNumber + ': ' + err.message);
   }
 }
 
 /** Confirmed orders nobody took in 10 minutes go to the admin chat. */
 function startUnclaimedWatch() {
-  if (!tg.token() || !tg.adminChatId()) return;
+  if (!tg.token()) return;
   setInterval(async () => {
     try {
+      const ids = await adminChatIds();
+      if (!ids.length) return;
       const cutoff = new Date(Date.now() - 10 * 60 * 1000);
       const stale = await Order.find({ status: 'confirmed', agentId: null, confirmedAt: { $lte: cutoff } }).limit(20);
       for (const order of stale) {
-        await tg.sendMessage(
-          tg.adminChatId(),
-          '⚠️ أوردر مستني مندوب أكتر من ١٠ دقايق\n<b>' + order.orderNumber + '</b> — ' + order.customer.city + ' — ' + money(order.total)
-        );
+        for (const chatId of ids) {
+          try {
+            await tg.sendMessage(
+              chatId,
+              '⚠️ أوردر مستني مندوب أكتر من ١٠ دقايق\n<b>' + order.orderNumber + '</b> — ' + order.customer.city + ' — ' + money(order.total)
+            );
+          } catch (err) {
+            console.error('[telegram] watch send FAILED for ' + order.orderNumber + ': ' + err.message);
+          }
+        }
       }
     } catch (err) {
       console.error('[telegram] watch failed', err.message);
@@ -321,4 +394,4 @@ function startBot() {
   return true;
 }
 
-module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, linkAgent, handleCommand, handleUpdate, takePassword, takeEmail };
+module.exports = { startBot, notifyAgentsNewOrder, notifyAdminNewOrder, notifyAgentOrderCancelled, linkAgent, handleCommand, handleUpdate, takePassword, takeEmail };

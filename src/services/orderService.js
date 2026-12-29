@@ -115,9 +115,11 @@ async function createOrder(payload, ctx = {}) {
 
   try {
     // eslint-disable-next-line global-require
-    require('../telegram/bot').notifyAdminNewOrder(order).catch(() => {});
+    require('../telegram/bot').notifyAdminNewOrder(order).catch((err) => {
+      console.error('[telegram] admin notify crashed for ' + order.orderNumber + ': ' + err.message);
+    });
   } catch (e) {
-    /* bot is optional */
+    console.error('[telegram] admin notify crashed: ' + e.message);
   }
 
   return { order, duplicate: false };
@@ -191,9 +193,23 @@ async function changeStatus(orderId, nextStatus, opts = {}) {
     // push the order to agents of that city on Telegram (no-op without a bot token)
     try {
       // eslint-disable-next-line global-require
-      require('../telegram/bot').notifyAgentsNewOrder(updated).catch(() => {});
+      require('../telegram/bot').notifyAgentsNewOrder(updated).catch((err) => {
+        console.error('[telegram] agent notify crashed for ' + updated.orderNumber + ': ' + err.message);
+      });
     } catch (e) {
-      /* bot is optional */
+      console.error('[telegram] agent notify crashed: ' + e.message);
+    }
+  }
+
+  /* المندوب اللي ماسك الطلب لازم يعرف إنه اتلغى */
+  if (nextStatus === 'cancelled' && updated.agentId) {
+    try {
+      // eslint-disable-next-line global-require
+      require('../telegram/bot').notifyAgentOrderCancelled(updated, reason).catch((err) => {
+        console.error('[telegram] cancel notice crashed for ' + updated.orderNumber + ': ' + err.message);
+      });
+    } catch (e) {
+      console.error('[telegram] cancel notice crashed: ' + e.message);
     }
   }
 
@@ -253,6 +269,11 @@ async function claimOrder(orderId, agent, opts = {}) {
   if (!target) throw ApiError.notFound('ORDER_NOT_FOUND', 'الطلب غير موجود');
   if (!agent.city) throw ApiError.forbidden('NO_CITY', 'مفيش مدينة على حسابك، كلّم الأدمن');
   if (target.customer.city !== agent.city) throw ApiError.forbidden('OTHER_CITY', 'الطلب في مدينة تانية');
+  /* رسائل واضحة بدل «حد تاني خده» في كل الحالات */
+  if (target.status === 'cancelled') throw ApiError.conflict('ORDER_CANCELLED', 'الطلب ده اتلغى خلاص');
+  if (['delivered', 'returned'].includes(target.status)) throw ApiError.conflict('ORDER_CLOSED', 'الطلب ده خلص خلاص');
+  if (target.agentId) throw ApiError.conflict('ALREADY_TAKEN', 'الطلب اتاخد من حد تاني أو مش متاح');
+  if (target.status !== 'confirmed') throw ApiError.conflict('NOT_AVAILABLE', 'الطلب مش متاح للاستلام دلوقتي');
 
   const updated = await Order.findOneAndUpdate(
     { _id: orderId, status: 'confirmed', agentId: null, 'customer.city': agent.city },

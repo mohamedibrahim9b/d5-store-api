@@ -296,3 +296,50 @@ test('/logout when not linked says so', async () => {
   await bot.handleCommand({ chat: { id: 131 }, text: '/logout' });
   assert.equal(last(), 'ابعت /login الأول.');
 });
+
+test('/id answers before login so the owner can read his chat id', async () => {
+  await bot.handleCommand({ chat: { id: 222 }, text: '/id' });
+  assert.equal(last(), 'شاتك: <code>222</code>');
+});
+
+test('an admin who logs into the bot gets new-order notifications even with no env chat id', async () => {
+  const admin = new Agent({ name: 'صاحب المتجر', email: 'owner@d5.test', role: 'admin', active: true });
+  await admin.setPassword('owner-pass-123');
+  await admin.save();
+  await bot.handleUpdate({ message: { chat: { id: 333 }, text: '/login' } });
+  await bot.handleUpdate({ message: { chat: { id: 333 }, text: 'owner@d5.test' } });
+  await bot.handleUpdate({ message: { chat: { id: 333 }, message_id: 9101, text: 'owner-pass-123' } });
+  assert.match(last(), /تم الربط/);
+  assert.equal((await Agent.findOne({ email: 'owner@d5.test' })).telegramChatId, '333');
+
+  clear();
+  const order = await makeOrder({ number: 'D5-100901', city: 'الرياض' });
+  await bot.notifyAdminNewOrder(order);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].chatId, '333');
+  assert.match(sent[0].text, /أوردر جديد/);
+  assert.match(sent[0].text, /D5-100901/);
+});
+
+test('cancelling an order tells the agent who had it', async () => {
+  const orderService = require('../src/services/orderService');
+  const agent = await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض', chatId: '111' });
+  const order = await makeOrder({ number: 'D5-100902', city: 'الرياض', agentId: agent._id });
+  await orderService.changeStatus(order._id, 'cancelled', { by: 'admin', reason: 'العميل غيّر رأيه' });
+  await new Promise((r) => setTimeout(r, 120)); /* الإشعار بيتبعت بعد الرد مش جواه */
+  const notice = sent.find((m) => /الطلب اتلغى/.test(m.text));
+  assert.ok(notice, 'the agent should be told the order was cancelled');
+  assert.equal(notice.chatId, '111');
+  assert.match(notice.text, /D5-100902/);
+  assert.match(notice.text, /العميل غيّر رأيه/);
+});
+
+test('claiming a cancelled order says it was cancelled, not taken by someone else', async () => {
+  const orderService = require('../src/services/orderService');
+  const agent = await makeAgent({ email: 'agent1@d5store.sa', city: 'الرياض' });
+  const order = await makeOrder({ number: 'D5-100903', city: 'الرياض', status: 'cancelled' });
+  await assert.rejects(
+    () => orderService.claimOrder(order._id, agent, { by: 'telegram' }),
+    (err) => err.code === 'ORDER_CANCELLED'
+  );
+});

@@ -27,4 +27,17 @@ function customerMessage(order) {
     .join('\n');
 }
 
-module.exports = { newOrderMessage, customerMessage, money };
+function cancelledMessage(order, reason) {
+  return [
+    '❌ <b>الطلب اتلغى</b>',
+    '<b>' + order.orderNumber + '</b> — ' + order.customer.city,
+    order.customer.name,
+    reason ? 'السبب: ' + reason : '',
+    '',
+    'مش محتاج تعمله حاجة — لو كان معاك، رجّعه للمخزن.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+module.exports = { newOrderMessage, customerMessage, cancelledMessage, money };
